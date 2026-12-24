@@ -1,157 +1,76 @@
-# Improved DreamBooth: Enhanced Fine-Tuning through SNR Adjustment and Optimization of Noise Scheduler
+# Improved DreamBooth
 
-> **Paper:** "Improved DreamBooth: SNR 조정 및 노이즈 스케줄러 최적화를 통한 개선된 파인튜닝"  
-> **Published in:** Journal of Digital Art Engineering & Multimedia, Vol.10, No.4, December 2023, pp.567-576  
-> **DOI:** [10.29056/jdaem.2023.12.12](http://dx.doi.org/10.29056/jdaem.2023.12.12)
+[**Improved DreamBooth: Enhanced Fine-Tuning through SNR Adjustment and Optimization of Noise Scheduler**](https://doi.org/10.29056/jdaem.2023.12.12)
 
----
+Won-ji Jo, Sung-Wook Park, Se-hoon Jung, and Chun-bo Sim
 
-## Overview
+*Journal of Digital Art Engineering and Multimedia*, **10**(4), 567–576 · December 2023
 
-This repository contains the implementation of **Improved DreamBooth**, a fine-tuning approach for personalizing Stable Diffusion using:
+[Paper](https://doi.org/10.29056/jdaem.2023.12.12) · [KCI](https://www.kci.go.kr/kciportal/ci/sereArticleSearch/ciSereArtiView.kci?sereArticleSearchBean.artiId=ART003034381) · [Code guide](#code-guide) · [BibTeX](#citation)
 
-1. **Zero Terminal SNR Algorithm** — fixes the noise schedule so that SNR reaches 0 at the final timestep T
-2. **Sigmoid Beta Schedule** — replaces the default Linear Schedule for smoother noise transitions
+This 2023 research archive preserves the TensorFlow and KerasCV scripts for personalizing Stable Diffusion by fine-tuning its U-Net.
 
-When combined, these two modifications significantly improve facial synthesis quality compared to vanilla DreamBooth fine-tuning on Stable Diffusion.
+[![Four sets of generated portraits comparing linear and sigmoid schedules with and without zero terminal SNR](assets/scheduler-comparison.png)](assets/scheduler-comparison.png)
 
-| Method | Result |
+<sub>[Figure 6](https://doi.org/10.29056/jdaem.2023.12.12) · Jo et al. (2023), reproduced unchanged under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).</sub>
+
+In the paper’s visual comparison, combining a **sigmoid beta schedule** with **zero terminal signal-to-noise ratio (SNR)** produced the clearest portraits (bottom right).
+
+## Code guide
+
+The scripts use settings in the source files. Run them from the repository root after configuring the paths and scheduler. The training images and model weights are not included.
+
+| File | Role |
 |---|---|
-| DreamBooth (Linear Schedule) | Blurry, dark-toned outputs |
-| Algorithm 1 + Linear Schedule | Marginal improvement |
-| Sigmoid Schedule only | More color variety, but low fidelity |
-| **Algorithm 1 + Sigmoid Schedule** | ✅ Best — clear, realistic faces |
+| [dreambooth.py](dreambooth.py) | Fine-tune the U-Net with instance and class images. |
+| [Noise_Scheduler.py](Noise_Scheduler.py) | Define the noise schedules and zero terminal SNR adjustment. |
+| [image_generater.py](image_generater.py) | Generate class images. The saved example generates 20 cat images in `class-cat/`. |
+| [inference.py](inference.py) | Load the diffusion weights and generate images from a prompt. |
 
----
+### Historical environment
 
-## Background
+The paper reports Python 3.10.12, TensorFlow 2.12.0, CUDA 11.8, cuDNN 8.6.0 and an RTX 3090 Ti (24 GB) on Ubuntu 20.04.6 LTS.
+The scripts also import KerasCV, NumPy, Matplotlib, imutils, Pillow and tqdm. The exact KerasCV version and any local modifications are undocumented. The original environment has not been independently reproduced.
 
-DreamBooth proposes a fine-tuning method to personalize text-to-image diffusion models using only 3–5 reference images. However, when applied to **Stable Diffusion** (which omits the Super-Resolution fine-tuning stage used in the original Imagen-based DreamBooth), facial synthesis quality degrades noticeably — producing blurry or overly dark images.
+### Choose the training scheduler
 
-This work addresses that gap by introducing two modifications to the **Forward Process** of the Noise Scheduler.
+The archived [trainer](dreambooth.py#L363) instantiates the scheduler provided by KerasCV. It does not import the local implementation automatically.
 
----
-
-## Method
-
-### 1. Zero Terminal SNR (Algorithm 1)
-
-Standard diffusion noise schedules have a flaw: the SNR does not reach 0 at the final timestep T, causing a mismatch between training and inference. This algorithm enforces SNR = 0 at timestep T by rescaling `alphas_bar_sqrt`.
+To try the combined method in a working copy, add this import to `dreambooth.py`:
 
 ```python
-def enforce_zero_terminal_snr(self, betas):
-    alphas = 1.0 - betas
-    alphas_bar = tf.math.cumprod(alphas)
-    alphas_bar_sqrt = tf.sqrt(alphas_bar)
-
-    alphas_bar_sqrt_0 = alphas_bar_sqrt[0]
-    alphas_bar_sqrt_T = alphas_bar_sqrt[-1]
-
-    # Shift so last timestep is zero
-    alphas_bar_sqrt -= alphas_bar_sqrt_T
-    # Scale so first timestep is back to old value
-    alphas_bar_sqrt *= alphas_bar_sqrt_0 / (alphas_bar_sqrt_0 - alphas_bar_sqrt_T)
-
-    alphas_bar = alphas_bar_sqrt ** 2
-    alphas = alphas_bar[1:] / alphas_bar[:-1]
-    alphas = tf.concat([alphas_bar[0:1], alphas], axis=0)
-    betas = 1 - alphas
-    return betas
+from Noise_Scheduler import NoiseScheduler
 ```
 
-### 2. Sigmoid Beta Schedule
-
-Replaces the default **Linear Schedule** (β linearly increasing from 0.0001 to 0.02) with a **Sigmoid Schedule**, which transitions more smoothly.
+Then replace the `noise_scheduler` argument in `DreamBoothTrainer(...)` with the following line:
 
 ```python
-def sigmoid_schedule(self, t, start=-3, end=3, tau=0.7, clip_min=1e-9):
-    v_start = tf.sigmoid(start / tau)
-    v_end = tf.sigmoid(end / tau)
-    output = tf.sigmoid((t * (end - start) + start) / tau)
-    output = (v_end - output) / (v_end - v_start)
-    return tf.clip_by_value(output, clip_min, 1.0)
+noise_scheduler=NoiseScheduler(train_timesteps=1000, beta_schedule="sigmoid"),
 ```
 
-To use the Sigmoid Schedule, initialize the `NoiseScheduler` with `beta_schedule="sigmoid"`:
+The [local sigmoid branch](Noise_Scheduler.py#L59-L62) already applies zero terminal SNR. This example shows how to select that branch without editing the installed KerasCV package.
 
-```python
-scheduler = NoiseScheduler(
-    train_timesteps=1000,
-    beta_schedule="sigmoid",   # Key change
-)
+### Training and inference
+
+1. Prepare 3–5 subject images in `Instance-Images-01/` and 200 matching class images in `Class-Images-01/` for the paper’s setup. Use PNG files for the training loader. The optional generator saves JPEG files and defaults to a different class, count and directory.
+2. Check `unique_id` and `class_label` in both scripts. The training defaults are `sks` and `person`. Run `python dreambooth.py` to train at 384 × 384 with a learning rate of `5e-6`.
+3. Set `ckpt_path` in `inference.py` to the checkpoint you trained. Training writes `./dreambooth-SNR-only.h5`, while inference expects `./dreambooth-person6.h5` by default. Set `prompt` in the script, then run `python inference.py`.
+
+## Citation
+
+```bibtex
+@article{jo2023improveddreambooth,
+  author  = {Jo, Won-ji and Park, Sung-Wook and Jung, Se-hoon and Sim, Chun-bo},
+  title   = {Improved {DreamBooth}: Enhanced Fine-Tuning through {SNR} Adjustment and Optimization of Noise Scheduler},
+  journal = {Journal of Digital Art Engineering and Multimedia},
+  year    = {2023},
+  volume  = {10},
+  number  = {4},
+  pages   = {567--576},
+  doi     = {10.29056/jdaem.2023.12.12},
+  url     = {https://doi.org/10.29056/jdaem.2023.12.12}
+}
 ```
-
-The Zero Terminal SNR is automatically applied inside the sigmoid branch.
-
----
-
-## Usage
-
-### Prepare Instance Images
-
-Gather **3–5 images** of the subject you want to personalize. For best results with human faces:
-
-- Use a **meaningless unique identifier** (e.g., `sks`) to avoid conflicts with pre-trained semantics
-- Prepare **200 class images** for Prior Preservation Loss using a prompt like:
-  ```
-  A photo of person without mustache, handsome, ultra realistic, 4k, 8k
-  ```
-
-### Fine-Tuning
-
-```bash
-python train_dreambooth.py \
-  --instance_images_dir ./instance_images \
-  --class_images_dir ./class_images \
-  --instance_prompt "A photo of sks person" \
-  --class_prompt "A photo of person" \
-  --beta_schedule sigmoid \
-  --use_zero_terminal_snr \
-  --learning_rate 5e-6 \
-  --max_train_steps 1000
-```
-
-### Inference
-
-```bash
-python inference.py \
-  --prompt "A photo of sks person without mustache, handsome, ultra realistic, 4k, 8k" \
-  --model_path ./output/personalized_model
-```
-
----
-
-## Experimental Setup
-
-| Component | Specification |
-|---|---|
-| CPU | Intel Core i7-12700KF |
-| GPU | NVIDIA GeForce RTX 3090 Ti 24GB |
-| RAM | Samsung DDR4 32GB |
-| OS | Ubuntu Linux 20.04.6 LTS |
-| CUDA | 11.8.0 |
-| cuDNN | 8.6.0 |
-| Python | 3.10.12 |
-| Deep Learning Library | TensorFlow 2.12.0 |
-
-**Hyperparameters:**
-- Final timestep T: `1000`
-- Learning Rate: `5e-6`
-- Class images: `200`
-- Unique identifier: `sks`
-
----
-
-## Key Findings
-
-- Fine-tuning **only the U-Net** of Stable Diffusion (without the Text Encoder or other components) is sufficient for effective personalization
-- **Algorithm 1 alone** (with Linear Schedule) yields minimal improvement
-- **Sigmoid Schedule alone** introduces color diversity but reduces fidelity
-- **Algorithm 1 + Sigmoid Schedule** together produce the best results — resolving the blurry output and dark-tone-only problem observed in baseline DreamBooth
-- Using less subjective words in text prompts preserves subject-specific features more faithfully
-
----
-
 
 ## References
 
